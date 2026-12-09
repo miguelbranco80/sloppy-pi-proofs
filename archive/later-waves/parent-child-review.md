@@ -1,0 +1,24 @@
+# Parent–child completion by example
+
+**Review copy for the parent-completion alternative · 8 December 2026.** What would you want an application to be able to rely on? For a quick first reading, try pairs 1 and 7. Each row describes one proposed observation under two conditions. Label A and B separately as **required**, **allowed but optional**, **forbidden**, or **undecided**. Use the last label when the intended promise needs a decision. Give a one-sentence reason. After reading the draft, record separately any difference between your preferred contract and your reading of today's Pi.
+
+P is a parent. A terminal receipt is the final record delivered to a caller waiting for a task. A commit observer is a host callback attached to see published commits. Assume ordinary scripted work, successful atomic storage writes, and a healthy session that services eligible work and waiters, except where a row varies an assumption. Each row is a new history. No other work changes the records. An observer records its event synchronously.
+
+| Pair | Proposed observation | A | B |
+| --- | --- | --- | --- |
+| 1 · Ownership | P requests successful completion while X is live. The resulting commit publishes P as terminal. | X is an ordinary task in a conversation P owns. | X is a background task in the same conversation. |
+| 2 · Ownership | P's receipt may be used before X finishes. | P's finishing transaction itself creates ordinary X in a conversation P already owns. | Someone starts X in that conversation after P's terminal receipt. |
+| 3 · Writes | A reader sees P's summary entry and its current task document together. | Immediately after P's task-written finish is held. The transaction added the entry and the document already existed. | Immediately after P's final commit. The entry and document have had no other writers. |
+| 4 · Chosen result | After P held `ready`, an abort request marked P. Its ordinary child has now drained. The final receipt carries the following result. | P's original `ready`. | A replacement `aborted` outcome. |
+| 5 · Joining | A parent waiting for `any` of X and Y wakes with both IDs. | X and Y were terminal when the scheduler reserved the parent to run. | Y finished only after that reservation. |
+| 6 · Joining | A parent waiting with `failFast` on owned X and Y is eligible to resume its ordinary phase because the join condition has been met. | X is terminal with an unsuccessful outcome. Y has received an abort mark and is still live. | X has the same outcome. Y has published its terminal record. |
+| 7 · Publication | This host observer records P's terminal commit before the already waiting caller's continuation runs. | The observer was continuously attached from before publication. | This observer first attaches after dispatch of that commit has finished. |
+| 8 · Delivery | Two callers each eventually receive P's terminal receipt with the same outcome. | Both waits were pending in the same open session when P became terminal. | The second caller first asks in that session after the first received its receipt. |
+| 9 · Reopen | A fresh waiter receives P's stored `ready` after reconciliation, with no further child actions. | The reopened image contains the hold and a still-live child that remains parked. | The image contains the same hold and an already terminal child. |
+| 10 · Reopen | An application obtains the final receipt after a simulated loss of the entire original process. The new session has the terminal record. | It makes a fresh wait by the same task ID. | It relies solely on a pending callback registered in the lost process to run in the new one. |
+| 11 · Progress | The ordinary child has drained. Storage responds. The caller eventually receives P's result. | Every continuously eligible finalization is serviced and callbacks run. | The environment may defer the next finalization step indefinitely, or allow it to run later. |
+| 12 · Timing | Same fair scheduling and responsive storage as in 11A, with arbitrary finite delays. A continuously attached caller can observe the result within the stated interval. | At some finite time after the last child drains. | Within 50 milliseconds of the last child draining. |
+
+Keep first impressions before looking up the answer. A useful note fits on one line, e.g. `pair / A label / B label / reason / wording to change`. These pairs are visible to the contract author and serve as calibration. For an independent evaluation, the reviewer also invents and labels fresh variants privately from the public requirements, withholds them from the model author until predictions are frozen, and records any prior exposure. A disagreement can identify either a desired change to Pi or an error in our account of Pi.
+
+[Intent draft and pinned specification](parent-child-intent.md) · [Study plan](parent-child-study.md#1-choose-the-subject-and-get-the-intent-right)

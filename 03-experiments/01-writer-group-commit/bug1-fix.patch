@@ -1,0 +1,100 @@
+From f1d49ddf1cf3baaf41636ae7aeefcb62d9b8d228 Mon Sep 17 00:00:00 2001
+From: Miguel Branco <miguel@raw-labs.com>
+Date: Wed, 9 Dec 2026 16:00:28 +0100
+Subject: [PATCH] fix(durable): resolve deferred commits ahead of a rejected
+ storage call
+
+---
+ packages/durable/src/session/writer.ts        | 14 ++++++----
+ .../durable/test/session-group-commit.test.ts | 28 +++++++++++++++++++
+ 2 files changed, 36 insertions(+), 6 deletions(-)
+
+diff --git a/packages/durable/src/session/writer.ts b/packages/durable/src/session/writer.ts
+index 6020f7c0e..24bae25d5 100644
+--- a/packages/durable/src/session/writer.ts
++++ b/packages/durable/src/session/writer.ts
+@@ -266,9 +266,9 @@ export class Writer {
+ 				stop = { error: failure.error, at: part.index };
+ 				continue;
+ 			}
+-			// A part published while its call rejected is durable but rejects (spec §10.1); an own observer's throw is then
+-			// reported, as the Session fails with the storage error.
+-			if (rejected !== undefined) {
++			// A stored part published while its call rejected is durable but rejects (spec §10.1); an own observer's throw is
++			// then reported, as the Session fails with the storage error. A held part before it was never sent and resolves.
++			if (rejected !== undefined && index !== undefined) {
+ 				if (failure !== undefined) this.#host.report(failure.error, part.context);
+ 				failing.push({ part, outcome: { kind: "own", error: rejected.error }, published: true });
+ 				continue;
+@@ -284,10 +284,12 @@ export class Writer {
+ 		if (rejected !== undefined || stop !== undefined) {
+ 			// After the host dispatch of the last part published, which is one microtask away.
+ 			await Promise.resolve();
+-			// Every part of the call that rejected keeps the storage error; the first of them is the failure's boundary.
++			// Every part of the call that rejected keeps the storage error; the first of them is the failure's boundary,
++			// unless an earlier part already stopped the line.
+ 			const own = failing.flatMap(({ part, outcome }) => (outcome.kind === "own" ? [part.index] : []));
+-			if (rejected !== undefined) this.#host.fail(rejected.error, own[0]!, own);
+-			else this.#host.fail(stop!.error, stop!.at, own);
++			if (rejected !== undefined && (stop === undefined || (own[0] !== undefined && own[0] < stop.at))) {
++				this.#host.fail(rejected.error, own[0]!, own);
++			} else this.#host.fail(stop!.error, stop!.at, own);
+ 		}
+ 		for (const { part, outcome, published: stored } of failing) {
+ 			const error = outcome.kind === "own" ? outcome.error : this.#failed(stop!.error);
+diff --git a/packages/durable/test/session-group-commit.test.ts b/packages/durable/test/session-group-commit.test.ts
+index b0a14dba9..2ab56ce01 100644
+--- a/packages/durable/test/session-group-commit.test.ts
++++ b/packages/durable/test/session-group-commit.test.ts
+@@ -51,6 +51,8 @@ class BatchStorage extends ControlledStorage {
+ 	/** Refuse the next batch this matches, with `refusal.value`. */
+ 	refuse: ((writes: readonly StorageWrite[]) => boolean) | undefined;
+ 	refusal: { readonly value: unknown } = { value: new Error("refused") };
++	/** Reject the call with this index before storing any batch, with `rejection.value`. */
++	rejectBefore: number | undefined;
+ 	/** Reject the call with this index after its batches are stored, with `rejection.value`. */
+ 	rejectCall: number | undefined;
+ 	rejection: { readonly value: unknown } = { value: new Error("connection lost") };
+@@ -85,6 +87,7 @@ class BatchStorage extends ControlledStorage {
+ 			this.refuse = undefined;
+ 			return true;
+ 		};
++		if (this.rejectBefore === call) throw this.rejection.value;
+ 		const result = await refusingAt(
+ 			(...args) => super.commit(...args),
+ 			batches,
+@@ -692,6 +695,31 @@ describe("group commit: deferred commits", () => {
+ 		await expect(later).rejects.toBeInstanceOf(SessionFailed);
+ 		expect(published).toEqual([]);
+ 	});
++
++	it("resolves a deferred commit and an intervening read-only commit ahead of a rejected storage call", async () => {
++		const { storage, session, ids, published } = await open(2);
++		const [a, b] = ids as [ConversationId, ConversationId];
++		await bump(session, a);
++		published.length = 0;
++		const held = storage.hold();
++		const lead = bump(session, b);
++		await held.entered;
++		const before = bump(session, a, DEFERRED);
++		const readBetween = session.commit(() => "read-ok", context);
++		const failing = session.commit((tx) => tx.appendEntry(b, { kind: "failing" }), context);
++		before.catch(() => {});
++		readBetween.catch(() => {});
++		failing.catch(() => {});
++		await flush();
++		storage.rejectBefore = storage.calls.length;
++		held.release();
++		await lead;
++		await expect(before).resolves.toBe(1);
++		await expect(readBetween).resolves.toBe("read-ok");
++		await expect(failing).rejects.toBe(storage.rejection.value);
++		expect(published.map((publication) => publication.kind)).toEqual(["stored", "memory"]);
++		expect(await session.closed).toEqual({ kind: "failed", error: storage.rejection.value });
++	});
+ });
+ 
+ describe("group commit: publication", () => {
+-- 
+2.54.0 (Apple Git-157)
+

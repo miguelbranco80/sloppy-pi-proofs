@@ -1,0 +1,13 @@
+# Local verification binaries (install locally or point TLC_JAR / DAFNY_BIN elsewhere)
+tools/
+
+# TLA+ / TLC temporary state directories
+**/states/
+
+# Temporary mutant runner directories
+**/.*-mutants/
+
+# Node / OS / editor artifacts
+node_modules/
+.DS_Store
+*.log
