@@ -31,17 +31,33 @@ Formal verification looks like a pile of competing acronyms until you see that t
 - **Deterministic fault simulation** tests unmodified shipping code against an independent specification. You replace its I/O boundary (storage, filesystem, clock) with an adversarial fake that injects rejections, out-of-order disk flushes, torn writes, and crashes, checking every observable event against an oracle. As [A. Jesse Jiryu Davis documented at MongoDB](https://www.mongodb.com/company/blog/engineering/conformance-checking-at-mongodb-testing-our-code-matches-our-tla-specs), conformance checking shines when observing clean states is cheap — which Pi’s single-threaded event loop gives us for free. It provides strong empirical evidence, not an unbounded proof.
 - **Theorem proving and refinement (Dafny, Lean, Veil, Z3)** prove properties for *all* input sizes and *all* run lengths by induction. You either prove a pure, no-I/O ("sans-IO") core and compile it to executable code, or prove a **refinement** showing every behavior of a concrete machine is allowed by a simpler abstract spec — the same idea behind [Microsoft’s Durable Functions semantics](https://www.microsoft.com/en-us/research/publication/durable-functions-semantics-for-stateful-serverless/) and hardware RTL equivalence checking. A trust boundary still remains around the prover, compiler, runtime shim, and effectful shell.
 
-## Four ways to verify a real system
+## Four approaches to verifying a real system
 
-Combining those tools yields four engineering approaches. We evaluated all four on Pi Durable rather than guessing upfront.
+Combining those tools produces four engineering approaches. They are **complementary, not mutually exclusive**: teams often start with one on an existing ("brownfield") codebase, move to another when redesigning a critical subsystem, or combine two of them so each covers the other’s blind spots. We evaluated all four on Pi Durable rather than guessing upfront.
 
-**1. Model and simulate existing code.** Write an independent TLA+ spec, verify the protocol, and drive unmodified shipping code through a deterministic fault simulator across its effect boundaries. No production rewrites, strong coverage of async faults and crashes, but empirical rather than an unbounded proof.
+### Approach 1: Modeling and fault simulation
 
-**2. Verify existing code in place.** Mechanically translate shipping production code into a prover without rewriting it — for TypeScript, [LemmaScript](https://docs.lemmascript.org/design/) translates an annotated pure subset into Dafny or Lean, as shown on standalone pure helpers in [`pi-lemmascript`](https://github.com/midspiral/pi-lemmascript/blob/c1fbd2d9f07ba7d084c329bb5088c8064f07bf21/README_LemmaScript.md). In theory this avoids maintaining a separate model; in practice it is limited to whatever fragment of the host language the translator supports.
+Instead of modifying production code, you work from the outside in. First, you write a small, abstract model of the protocol (for example, in TLA+) capturing the states, rules, and failure modes independently of the implementation, and let a model checker hunt for safety and liveness bugs. Then you plug a deterministic, adversarial fake underneath the real code’s storage, network, or filesystem interface, systematically inject rejections, torn writes, and crashes, and check every observable outcome against an independent oracle.
 
-**3. Write a clean-room verified core.** Redesign a critical state machine as a pure sans-IO core in a verification language like Dafny or Lean, prove its invariants for arbitrary input sizes, and compile it to run in production. This eliminates entire logic-bug classes statically, at the cost of a rewrite and a compiler/shim trust boundary.
+This approach works immediately on existing codebases and handles real concurrency, async yields, and crash recovery directly. Its limit is fundamental: model checking runs within finite bounds and simulation exercises finitely many scenarios, so it produces strong empirical evidence rather than a mathematical proof for every possible input.
 
-**4. Architect for verification — and verify the shell too.** This is Brooker’s revised lesson from Part II. Separate a pure, proved decision core from a thin async/I/O shell, pull messy decisions like error classification *inside* the core, and hammer the surrounding shell with fault injection, liveness tests, and mutation gates instead of treating it as harmless glue.
+### Approach 2: In-place code verification
+
+Rather than maintaining a separate model or rewriting the system, you annotate the existing production source code with formal contracts (preconditions, postconditions, and invariants) and feed it through a mechanical translator into a theorem prover. For TypeScript, [LemmaScript](https://docs.lemmascript.org/design/) translates an annotated pure subset into Dafny or Lean, as demonstrated on standalone helper functions in [`pi-lemmascript`](https://github.com/midspiral/pi-lemmascript/blob/c1fbd2d9f07ba7d084c329bb5088c8064f07bf21/README_LemmaScript.md).
+
+When code fits the translator’s supported subset, there is no translation gap between what you prove and what you ship. In practice, real production languages rely heavily on `async`/`await`, classes, mutable state, and dynamic objects that translators exclude — forcing you either to stub out the interesting logic (weakening the proof) or rewrite the code into a restricted style.
+
+### Approach 3: Clean-room verified core
+
+Instead of asking a prover to parse messy production code, you redesign a critical state machine as a pure, no-I/O ("sans-IO") decision engine written directly in a verification language like Dafny or Lean: `step(state, event) -> (nextState, commands)`. You prove its safety invariants and termination for *all* input sizes, then compile that verified core into your host language (such as JavaScript or Rust) to execute in production.
+
+This eliminates entire classes of logic bugs statically and upgrades finite checks to unbounded proofs. The trade-offs are rewriting the core, maintaining proofs as requirements evolve, and still trusting the compiler, runtime bridge, and whatever code invokes the core.
+
+### Approach 4: Architecture for verification (proved core + tested shell)
+
+This approach combines the first and third approaches and captures Marc Brooker’s revised lesson from Part II. You design a component around a deliberate boundary: a small, pure proved core that owns not only the happy-path state machine *but also* tricky decisions such as error classification and failure boundaries, wrapped in a thin async/I/O shell that only executes commands and relays external events.
+
+Crucially, you never assume the core proof covers the whole system. You pair the proved core with systematic fault injection, liveness tests, cancellation sweeps, and mutation gates on the unverified shell itself — while documenting every remaining assumption about the OS, runtime, and external services. It requires architectural control (easiest in greenfield work or targeted redesigns), but directly closes the gap where real systems bugs hide.
 
 ## What happened on Pi Durable
 
@@ -49,19 +65,19 @@ We cataloged fourteen candidate subsystems ([target inventory](02-approach/pi-du
 
 ### In-place TypeScript verification hit a language wall
 
-We started by auditing Pi’s cleanest synchronous module — its signal and sleep-wakeup logic — against LemmaScript ([Experiment 00](03-experiments/00-signals-lemmascript/README.md)). Even this small, I/O-free file used everyday TypeScript outside LemmaScript’s fragment: dynamic property indexing, object spreads, `Object.hasOwn`, `unknown`, and a `WeakMap`. Verifying it in place meant either stubbing out the real map updates (hollowing out the proof) or rewriting the code. A small Z3 encoding of an abstracted wake rule verified in milliseconds, showing the same trade-off: easy once abstracted, disconnected from the real representation. We set Approach 2 aside for brownfield Pi Durable.
+We started by auditing Pi’s cleanest synchronous module — its signal and sleep-wakeup logic — against LemmaScript ([Experiment 00](03-experiments/00-signals-lemmascript/README.md)). Even this small, I/O-free file used everyday TypeScript outside LemmaScript’s fragment: dynamic property indexing, object spreads, `Object.hasOwn`, `unknown`, and a `WeakMap`. Verifying it in place meant either stubbing out the real map updates (hollowing out the proof) or rewriting the code. A small Z3 encoding of an abstracted wake rule verified in milliseconds, showing the same trade-off: easy once abstracted, disconnected from the real representation. That ruled out **in-place code verification** (Approach 2) for brownfield Pi Durable.
 
 ### Group commit: four real bugs without touching production code
 
 Every durable commit in Pi passes through a `Writer` that batches storage writes while letting "deferred" in-memory edits (such as streaming progress updates) become visible to observers immediately. While a batch is in flight, storage can refuse part of it, emit partial durability receipts before rejecting, or collide with an external session failure across an `await`.
 
-Using Approach 1, we modeled the protocol in TLA+ from Pi’s design docs and drove the unmodified `Writer` through an exhaustive fault simulator ([Experiment 01](03-experiments/01-writer-group-commit/README.md)). That uncovered **four real bugs**, despite an existing thousand-line group-commit test suite.
+Using **modeling and fault simulation** (Approach 1), we modeled the protocol in TLA+ from Pi’s design docs and drove the unmodified `Writer` through an exhaustive fault simulator ([Experiment 01](03-experiments/01-writer-group-commit/README.md)). That uncovered **four real bugs**, despite an existing thousand-line group-commit test suite.
 
 The cleanest one reproduces directly on Pi’s bundled SQLite adapter: a deferred in-memory edit is followed by a later stored write that fails. Because the deferred edit came *before* the failing write, publishing it in memory is legal. Yet `Writer` blamed the earlier edit for the later SQLite error: observers saw the edit land, its caller promise rejected with the later error, and an innocent read admitted between the two failed as well. A second bug inverted this: after a storage call emitted a receipt and then rejected, a trailing deferred edit still published before rejecting. Every bug lived where deferred edits collided with failure handling.
 
 ### Proving a sans-IO core in Dafny — and breaking the shell
 
-To compare Approaches 3 and 4 directly, we rebuilt `Writer`’s batch-publication engine as a pure sans-IO core in Dafny, compiled it to JavaScript, and placed it behind a thin async shell implementing Pi’s real host interface ([Experiment 02](03-experiments/02-writer-verified-core/README.md)).
+To test a **clean-room verified core** (Approach 3) alongside **architecture for verification** (Approach 4), we rebuilt `Writer`’s batch-publication engine as a pure sans-IO core in Dafny, compiled it to JavaScript, and placed it behind a thin async shell implementing Pi’s real host interface ([Experiment 02](03-experiments/02-writer-verified-core/README.md)).
 
 Dafny proved safety and termination for *arbitrary* batch sizes in seconds, passed its own anti-cheat audit, rejected seven planted proof mutants (including re-introducing all four bugs above), and passed Pi’s entire upstream group-commit test suite. Refactoring internal logic re-verified with zero proof edits; tightening a contract caught stale code immediately.
 
@@ -69,7 +85,7 @@ Then we reproduced Brooker’s Part II blind spot on purpose. Leaving the Dafny 
 
 ### Going deeper: power-loss storage and task scheduling
 
-To test whether Approach 1 scales beyond a 360-line writer, we applied it to two much larger boundaries.
+To test whether **modeling and fault simulation** (Approach 1) scales beyond a 360-line writer, we applied it to two much larger boundaries.
 
 Down at the **JSONL storage engine** ([Experiment 03](03-experiments/03-jsonl-crash-recovery/README.md)), we built a two-tier POSIX TLA+ model (volatile OS page cache vs. `fsync`ed disk) and a power-loss simulator injecting out-of-order writeback, torn UTF-8 writes, and double crashes at every syscall. With `fsync` enabled, core crash recovery had **zero bugs** — a result we trusted because turning `fsync` off triggered dozens of power-loss failures and seven planted crash-window mutants (including re-introducing a historical directory-durability bug from Pi’s git log) were all caught. The simulator still caught one subtle race: concurrent read-only opens check whether the main log’s byte size changed, assuming it only grows. When recovery truncates a torn trailing line and appends a reclaiming marker of the exact same byte length, a read-only viewer mistakes a healthy store for a corrupt one.
 
@@ -83,7 +99,7 @@ Instead, **three real host-liveness bugs** turned up in `wake()`, all reproducib
 
 **Zero-bug runs need mutation gates.** Well-engineered, spec-driven code does not leak bugs everywhere. A green model check or simulator run earns confidence only when deliberate single-line bugs reliably break it while unmodified code stays clean.
 
-**Brownfield and greenfield reward different strategies.** On existing code with clean effect boundaries, independent TLA+ models plus deterministic fault simulation delivered the highest return without modifying production code, while in-place TypeScript translation hit language walls immediately. On new components, compiling a Dafny-verified sans-IO core to JavaScript was practical and cheap to maintain — *provided* the async shell around it faces the same fault-injection and liveness testing.
+**Brownfield and greenfield reward different combinations of approaches.** On existing code with clean effect boundaries, **modeling and fault simulation** (Approach 1) delivered the highest return without modifying production code, while **in-place code verification** (Approach 2) hit TypeScript language walls immediately. On new components, a **clean-room verified core** (Approach 3) compiled from Dafny to JavaScript proved practical and cheap to maintain — *provided* you pair it with **architecture for verification** (Approach 4), putting the async shell around it under the same fault-injection and liveness scrutiny.
 
 **Agents automate proof labor, not engineering judgment.** Coding agents compressed weeks of TLA+, Dafny, and simulator plumbing into hours. They did not automate deciding what callers can rely on, remembering to verify liveness alongside safety, naming assumptions outside the model, or enforcing anti-cheat and mutation gates. Used well, formal verification with AI is not a button that proves software bug-free; it is a way to turn specifications into ruthless, automated adversaries that steadily shrink the places where real bugs hide.
 
