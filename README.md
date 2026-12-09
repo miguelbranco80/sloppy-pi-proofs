@@ -1,6 +1,6 @@
 # `sloppy-pi-proofs` — Verification-Oriented Systems Engineering on Pi Durable
 
-> **AI authorship notice:** The essay, reports, formal models, Dafny proofs, fault simulators, and reproduction scripts in this repository were written and executed by AI coding agents under human direction (Miguel Branco). All experiments were run locally against an unmodified checkout of [`earendil-works/pi`](https://github.com/earendil-works/pi/tree/64dec65b9a2d38208a614a448ea8adebb03e4ca9) (`packages/durable`, `main` at `64dec65b9`) and can be re-run independently with `PI_ROOT=/path/to/pi`.
+> **AI authorship notice:** The essay, reports, formal models, Dafny proofs, fault simulators, and reproduction scripts in this repository were written and executed over a single afternoon (a few hours) by AI coding agents under human direction (Miguel Branco). All experiments were run locally against an unmodified checkout of [`earendil-works/pi`](https://github.com/earendil-works/pi/tree/64dec65b9a2d38208a614a448ea8adebb03e4ca9) (`packages/durable`, `main` at `64dec65b9`) and can be re-run independently with `PI_ROOT=/path/to/pi`.
 
 **Start here:** [ESSAY.md](ESSAY.md) — standalone technical synthesis of the methodology, all five stages, trust boundaries, and references.
 
