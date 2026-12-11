@@ -2,7 +2,7 @@
 
 > **AI authorship notice:** This essay, along with the formal models, proofs, fault simulators, and reports in [`miguelbranco80/sloppy-pi-proofs`](https://github.com/miguelbranco80/sloppy-pi-proofs), was written and executed over a single afternoon (a few hours) by AI coding agents under the direction of Miguel Branco. All experiments ran locally against an unmodified checkout of [`earendil-works/pi`](https://github.com/earendil-works/pi/tree/64dec65b9a2d38208a614a448ea8adebb03e4ca9) (`packages/durable`, `main` at `64dec65b9`). Detailed metrics, scripts, and reproduction commands live in [README.md](README.md) and each experiment folder.
 
-Coding agents make writing software cheap much faster than they make trusting it cheap. When an agent can produce a working stateful component in an afternoon, typing code stops being the bottleneck. Knowing whether it holds up under crashes, partial failures, and awkward interleavings becomes the real job.
+Coding agents are good enough now that writing a stateful component takes an afternoon. The harder part is knowing whether it still behaves properly across crashes, retries, and edge cases — especially if you did not read every line yourself.
 
 In November 2026, Marc Brooker published [*Building Correct Systems Software*](https://www.brooker.co.za/blog/2026/11/30/correctness.html), showing what happens when you turn an agent toward formal methods instead of unit tests alone. Working with an agent, he built a distributed lease client (`lease-client`) with a pure, no-I/O Rust core extracted into Lean, a protocol model checked over millions of states, a refinement proof linking the model to the core, deterministic simulation, and mutation checks — reporting roughly three hours of human time and a day of agent work, without reading the Rust line by line.
 
@@ -12,7 +12,9 @@ Together with Brooker’s earlier essay [*What does it mean to understand what w
 
 To test this on brownfield code rather than a greenfield Rust library, we applied the methodology to **Pi Durable** (`@earendil-works/pi-durable`), a TypeScript durable execution runtime for long-lived AI agents. It manages durable conversations, batched storage commits, crash-safe JSONL logs, and trees of suspendable parent and child tasks. Crucially, it ships with a 60,000-word normative specification and clean effect boundaries — injected interfaces for storage and filesystem calls on a single-threaded event loop — giving us an independent contract and clean seams to test without touching upstream code.
 
-## Principles: what proofs prove, and what they don’t
+## Background
+
+### What proofs prove, and what they don’t
 
 Two distinctions matter more in practice than any specific verification tool.
 
@@ -22,7 +24,7 @@ Two distinctions matter more in practice than any specific verification tool.
 
 Two habits guard against this "vibe verification." First, run mechanical anti-cheat audits on every proof (no hidden axioms, no skipped obligations). Second, build a **mutation gate** into every model, simulator, and proof — a practice emphasized by both Brooker and Microsoft Research’s [**PDD Kit** (Nov 2026)](https://www.microsoft.com/en-us/research/blog/formally-verifying-agent-written-full-stack-web-apps-with-pdd-kit/): deliberately plant small, realistic bugs and verify that your checks actually scream.
 
-## How the techniques map together
+### The tools, layer by layer
 
 Formal verification looks like a pile of competing acronyms until you see that the tools cover different layers of the same problem:
 
